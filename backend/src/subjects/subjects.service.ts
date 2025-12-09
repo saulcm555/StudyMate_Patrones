@@ -2,49 +2,33 @@ import { Injectable, NotFoundException, BadRequestException } from '@nestjs/comm
 import { CreateSubjectDto } from './dto/create-subject.dto';
 import { UpdateSubjectDto } from './dto/update-subject.dto';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, Not } from 'typeorm';
+import { Repository, Not, FindOptionsWhere } from 'typeorm';
 import { Subject } from './entities/subject.entity';
 import { UsersService } from '../users/users.service';
 import { JwtPayload } from '@supabase/supabase-js';
 import type { ScheduleItem } from './entities/subject.entity';
+import { DomainValidators } from '../common/validators/domain-validators';
+import { ValidateScheduleConflicts } from '../common/decorators';
+import { BaseCrudService } from '../common/base/base-crud.service';
 
 @Injectable()
-export class SubjectsService {
+export class SubjectsService extends BaseCrudService<Subject, CreateSubjectDto, UpdateSubjectDto> {
   constructor(
     @InjectRepository(Subject)
-    private readonly subjectsRepository: Repository<Subject>,
+    subjectsRepository: Repository<Subject>,
 
     private readonly studentsService: UsersService,
-  ) {}
-
-  /**
-   * Verifica si dos horarios se solapan
-   */
-  private doSchedulesOverlap(schedule1: ScheduleItem, schedule2: ScheduleItem): boolean {
-    // Si no son el mismo día, no hay solapamiento
-    if (schedule1.day !== schedule2.day) {
-      return false;
-    }
-
-    // Convertir las horas a minutos desde medianoche para facilitar la comparación
-    const timeToMinutes = (time: string): number => {
-      const [hours, minutes] = time.split(':').map(Number);
-      return hours * 60 + minutes;
-    };
-
-    const start1 = timeToMinutes(schedule1.start);
-    const end1 = timeToMinutes(schedule1.end);
-    const start2 = timeToMinutes(schedule2.start);
-    const end2 = timeToMinutes(schedule2.end);
-
-    // Hay solapamiento si un horario empieza antes de que termine el otro
-    return (start1 < end2 && end1 > start2);
+  ) {
+    super(subjectsRepository, 'Subject', 'subjectId');
   }
+
+  // ==================== MÉTODOS AUXILIARES ====================
 
   /**
    * Verifica conflictos de horario con otras materias del estudiante
+   * Refactorizado: Usa DomainValidators para la lógica de solapamiento
    */
-  private async checkScheduleConflicts(
+  async checkScheduleConflicts(
     schedules: ScheduleItem[],
     userId: string,
     excludeSubjectId?: string,
@@ -53,13 +37,17 @@ export class SubjectsService {
       return;
     }
 
+    // Validar formato y duplicados internos usando DomainValidators
+    DomainValidators.validateScheduleFormat(schedules);
+    DomainValidators.validateNoDuplicateSchedules(schedules);
+
     // Obtener todas las materias del estudiante excepto la que se está actualizando
     const whereCondition: any = { student: { studentId: userId } };
     if (excludeSubjectId) {
       whereCondition.subjectId = Not(excludeSubjectId);
     }
 
-    const existingSubjects = await this.subjectsRepository.find({
+    const existingSubjects = await this.repository.find({
       where: whereCondition,
     });
 
@@ -69,7 +57,8 @@ export class SubjectsService {
         if (!subject.schedule) continue;
         
         for (const existingSchedule of subject.schedule) {
-          if (this.doSchedulesOverlap(newSchedule, existingSchedule)) {
+          // Usar DomainValidators en lugar de método privado
+          if (DomainValidators.doSchedulesOverlap(newSchedule, existingSchedule)) {
             throw new BadRequestException(
               `Conflicto de horario detectado: El horario ${newSchedule.day} ${newSchedule.start}-${newSchedule.end} se solapa con la materia "${subject.name}" (${existingSchedule.day} ${existingSchedule.start}-${existingSchedule.end})`,
             );
@@ -78,58 +67,46 @@ export class SubjectsService {
       }
     }
   }
-  async create(createSubjectDto: CreateSubjectDto, user: JwtPayload) {
-    // Validar conflictos de horario
-    await this.checkScheduleConflicts(createSubjectDto.schedule, user.sub);
-    
-    const student = await this.studentsService.findOne(user.sub);
-    const subject = this.subjectsRepository.create({
+
+  // ==================== HOOKS DEL TEMPLATE METHOD ====================
+
+  /**
+   * Hook: Validar que el estudiante existe antes de crear
+   */
+  @ValidateScheduleConflicts()
+  protected async validateCreate(createSubjectDto: CreateSubjectDto, userId?: string): Promise<void> {
+    // El decorator @ValidateScheduleConflicts ya valida conflictos
+    // Aquí solo verificamos que el estudiante existe
+    await this.studentsService.findOne(userId!);
+  }
+
+  /**
+   * Hook: Preparar materia con estudiante antes de crear
+   */
+  protected async prepareEntityForCreate(createSubjectDto: CreateSubjectDto, userId?: string): Promise<Subject> {
+    const student = await this.studentsService.findOne(userId!);
+    const subject = this.repository.create({
       ...createSubjectDto,
       student,
     });
-    return await this.subjectsRepository.save(subject);
-  }
-
-  async findAll(user: JwtPayload): Promise<Subject[]> {
-    return await this.subjectsRepository.find({
-      where: { student: { studentId: user.sub } },
-    });
-  }
-
-  async findOne(id: string): Promise<Subject> {
-    const subject = await this.subjectsRepository.findOne({
-      where: { subjectId: id },
-    });
-    if (!subject) throw new NotFoundException(`Subject with id ${id} not found`);
     return subject;
   }
 
-  async update(id: string, updateSubjectDto: UpdateSubjectDto) {
-    const subject = await this.findOne(id);
-    
-    // Si se está actualizando el horario, validar conflictos
-    if (updateSubjectDto.schedule) {
-      // Necesitamos el studentId del subject
-      const subjectWithStudent = await this.subjectsRepository.findOne({
-        where: { subjectId: id },
-        relations: ['student'],
-      });
-      
-      if (subjectWithStudent?.student?.studentId) {
-        await this.checkScheduleConflicts(
-          updateSubjectDto.schedule,
-          subjectWithStudent.student.studentId,
-          id,
-        );
-      }
-    }
-    
-    Object.assign(subject, updateSubjectDto);
-    return await this.subjectsRepository.save(subject);
+  /**
+   * Hook: Validar conflictos de horario antes de actualizar
+   */
+  @ValidateScheduleConflicts()
+  protected async validateUpdate(subject: Subject, updateSubjectDto: UpdateSubjectDto): Promise<void> {
+    // El decorator @ValidateScheduleConflicts ya valida conflictos
   }
 
-  async remove(id: string) {
-    await this.findOne(id);
-    return await this.subjectsRepository.delete(id);
+  // ==================== MÉTODOS ESPECÍFICOS DE SUBJECTS ====================
+
+  // ==================== MÉTODOS ESPECÍFICOS DE SUBJECTS ====================
+
+  async findAll(user: JwtPayload): Promise<Subject[]> {
+    return await this.repository.find({
+      where: { student: { studentId: user.sub } },
+    });
   }
 }

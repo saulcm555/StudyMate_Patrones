@@ -6,27 +6,37 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, Repository } from 'typeorm';
+import { Between, Repository, FindOptionsWhere } from 'typeorm';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { Task } from './entities/task.entity';
 import { Subject } from '../subjects/entities/subject.entity';
 import { JwtPayload } from '@supabase/supabase-js';
 import { AlertsService } from '../alerts/alerts.service';
+import { TaskBuilder } from './builders/task.builder';
+import { TransformDates } from '../common/decorators';
+import { BaseCrudService } from '../common/base/base-crud.service';
 
 @Injectable()
-export class TasksService {
+export class TasksService extends BaseCrudService<Task, CreateTaskDto, UpdateTaskDto> {
   constructor(
     @InjectRepository(Task)
-    private readonly taskRepository: Repository<Task>,
+    taskRepository: Repository<Task>,
     @InjectRepository(Subject)
     private readonly subjectRepository: Repository<Subject>,
 
     @Inject(forwardRef(() => AlertsService))
     private readonly alertsService: AlertsService,
-  ) {}
+  ) {
+    super(taskRepository, 'Task', 'task_id');
+  }
 
-  async create(createTaskDto: CreateTaskDto): Promise<Task> {
+  // ==================== HOOKS DEL TEMPLATE METHOD ====================
+
+  /**
+   * Hook: Validar que la materia existe antes de crear
+   */
+  protected async validateCreate(createTaskDto: CreateTaskDto): Promise<void> {
     const subject = await this.subjectRepository.findOne({
       where: { subjectId: createTaskDto.subjectId },
     });
@@ -36,46 +46,110 @@ export class TasksService {
         `Subject with ID ${createTaskDto.subjectId} not found`,
       );
     }
+  }
 
-    // Validación adicional en el servicio
-    const startDate =
-      typeof createTaskDto.start_date === 'string'
-        ? new Date(createTaskDto.start_date)
-        : new Date(createTaskDto.start_date);
-    startDate.setHours(0, 0, 0, 0);
-
-    const deliveryDate =
-      typeof createTaskDto.delivery_date === 'string'
-        ? new Date(createTaskDto.delivery_date)
-        : new Date(createTaskDto.delivery_date);
-    deliveryDate.setHours(0, 0, 0, 0);
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    if (startDate < today) {
-      throw new BadRequestException('Start date cannot be in the past');
-    }
-
-    if (deliveryDate < startDate) {
-      throw new BadRequestException(
-        'Delivery date must be equal to or after start date',
-      );
-    }
-
-    let task = this.taskRepository.create({
-      ...createTaskDto,
-      subjectId: createTaskDto.subjectId,
-      subject,
+  /**
+   * Hook: Preparar tarea usando TaskBuilder
+   */
+  @TransformDates(['dueDate', 'startDate'])
+  protected async prepareEntityForCreate(createTaskDto: CreateTaskDto): Promise<Task> {
+    const subject = await this.subjectRepository.findOne({
+      where: { subjectId: createTaskDto.subjectId },
     });
 
-    task = await this.taskRepository.save(task);
-    await this.alertsService.generateAlerts();
+    // Usar el Builder para construir y validar la tarea
+    const task = new TaskBuilder(this.repository)
+      .fromDto(createTaskDto)
+      .withSubject(subject!)
+      .validateBusinessRules()
+      .build();
+
     return task;
   }
 
+  /**
+   * Hook: Generar alertas después de crear tarea
+   */
+  protected async afterCreate(task: Task): Promise<void> {
+    await this.alertsService.generateAlerts();
+  }
+
+  /**
+   * Hook: Incluir relación 'subject' al buscar
+   */
+  protected buildFindOneOptions(id: string | number): {
+    where: FindOptionsWhere<Task>;
+    relations?: string[];
+  } {
+    return {
+      where: { task_id: id as string } as FindOptionsWhere<Task>,
+      relations: ['subject'],
+    };
+  }
+
+  /**
+   * Hook: Validar que la nueva materia existe antes de actualizar
+   */
+  protected async validateUpdate(
+    task: Task,
+    updateTaskDto: UpdateTaskDto,
+  ): Promise<void> {
+    // Si se está actualizando la materia, verificar que existe
+    if (
+      'subjectId' in updateTaskDto &&
+      updateTaskDto.subjectId &&
+      updateTaskDto.subjectId !== task.subjectId
+    ) {
+      const subject = await this.subjectRepository.findOne({
+        where: { subjectId: updateTaskDto.subjectId as string },
+      });
+
+      if (!subject) {
+        throw new NotFoundException(
+          `Subject with ID ${updateTaskDto.subjectId} not found`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Hook: Preparar tarea actualizada usando TaskBuilder
+   */
+  @TransformDates(['dueDate', 'startDate'])
+  protected async prepareEntityForUpdate(
+    task: Task,
+    updateTaskDto: UpdateTaskDto,
+  ): Promise<Task> {
+    // Si se está actualizando la materia, cargarla
+    if (
+      'subjectId' in updateTaskDto &&
+      updateTaskDto.subjectId &&
+      updateTaskDto.subjectId !== task.subjectId
+    ) {
+      const subject = await this.subjectRepository.findOne({
+        where: { subjectId: updateTaskDto.subjectId as string },
+      });
+
+      task.subject = subject!;
+      task.subjectId = updateTaskDto.subjectId as string;
+    }
+
+    // Usar el Builder para validar y actualizar la tarea
+    const updatedTask = new TaskBuilder(this.repository)
+      .fromExistingTask(task)
+      .mergeWith(updateTaskDto)
+      .validateBusinessRules()
+      .build();
+
+    return updatedTask;
+  }
+
+  // ==================== MÉTODOS ESPECÍFICOS DE TASKS ====================
+
+  // ==================== MÉTODOS ESPECÍFICOS DE TASKS ====================
+
   async findAll(user: JwtPayload): Promise<Task[]> {
-    return await this.taskRepository.find({
+    return await this.repository.find({
       where: { subject: { student: { studentId: user.sub } } },
       relations: ['subject'],
     });
@@ -84,7 +158,7 @@ export class TasksService {
   async findByAlertRange(start: Date, end: Date) {
     // Obtener todas las tareas que vencen en el rango, incluyendo su materia
     // No filtramos por alertas aquí, eso se hace en el servicio de alertas
-    return await this.taskRepository
+    return await this.repository
       .createQueryBuilder('task')
       .leftJoinAndSelect('task.subject', 'subject')
       .where('task.delivery_date BETWEEN :start AND :end', { start, end })
@@ -92,74 +166,11 @@ export class TasksService {
       .andWhere('task.state != :cancelled', { cancelled: 'cancelled' })
       .getMany();
   }
-  //   async findByAlertRange(start: Date, end: Date) {
-  //   return await this.taskRepository.find({
-  //     where: { delivery_date: Between(start, end) },
-  //   });
-  // }
-
-  async findOne(id: string): Promise<Task> {
-    const task = await this.taskRepository.findOne({
-      where: { task_id: id },
-      relations: ['subject'],
-    });
-
-    if (!task) {
-      throw new NotFoundException(`Task with ID ${id} not found`);
-    }
-
-    return task;
-  }
 
   async findBySubject(subjectId: string): Promise<Task[]> {
-    return await this.taskRepository.find({
+    return await this.repository.find({
       where: { subject: { subjectId } },
       relations: ['subject'],
     });
-  }
-
-  async update(id: string, updateTaskDto: UpdateTaskDto): Promise<Task> {
-    const task = await this.findOne(id);
-
-    // Si se está actualizando la materia, verificar que existe
-    if (updateTaskDto.subjectId && updateTaskDto.subjectId !== task.subjectId) {
-      const subject = await this.subjectRepository.findOne({
-        where: { subjectId: updateTaskDto.subjectId },
-      });
-
-      if (!subject) {
-        throw new NotFoundException(
-          `Subject with ID ${updateTaskDto.subjectId} not found`,
-        );
-      }
-
-      task.subject = subject;
-      task.subjectId = updateTaskDto.subjectId;
-    }
-
-    // Validar fechas si se están actualizando
-    if (updateTaskDto.start_date || updateTaskDto.delivery_date) {
-      const startDate = updateTaskDto.start_date
-        ? new Date(updateTaskDto.start_date)
-        : new Date(task.start_date);
-      const deliveryDate = updateTaskDto.delivery_date
-        ? new Date(updateTaskDto.delivery_date)
-        : new Date(task.delivery_date);
-
-      if (deliveryDate < startDate) {
-        throw new BadRequestException(
-          'Delivery date must be equal to or after start date',
-        );
-      }
-    }
-
-    Object.assign(task, updateTaskDto);
-
-    return await this.taskRepository.save(task);
-  }
-
-  async remove(id: string): Promise<void> {
-    const task = await this.findOne(id);
-    await this.taskRepository.remove(task);
   }
 }

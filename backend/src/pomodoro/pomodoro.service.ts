@@ -1,22 +1,33 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, FindOptionsWhere } from 'typeorm';
 import { CreatePromodoroSessionDto } from './dto/create-pomodoro-session.dto';
 import { UpdatePromodoroSessionDto } from './dto/update-pomodoro-session.dto';
 import { PromodoroSession } from './entities/pomodoro-session.entity';
 import { Task } from '../tasks/entities/task.entity';
+import { BaseCrudService } from '../common/base/base-crud.service';
 
 @Injectable()
-export class PromodoroService {
+export class PromodoroService extends BaseCrudService<
+  PromodoroSession,
+  CreatePromodoroSessionDto,
+  UpdatePromodoroSessionDto
+> {
   constructor(
     @InjectRepository(PromodoroSession)
-    private readonly pomodoroRepository: Repository<PromodoroSession>,
+    pomodoroRepository: Repository<PromodoroSession>,
     @InjectRepository(Task)
     private readonly taskRepository: Repository<Task>,
-  ) {}
+  ) {
+    super(pomodoroRepository, 'Pomodoro session', 'session_id');
+  }
 
-  async create(createPromodoroSessionDto: CreatePromodoroSessionDto): Promise<PromodoroSession> {
-    // Verificamos que la tarea existe
+  // ==================== HOOKS DEL TEMPLATE METHOD ====================
+
+  /**
+   * Hook: Validar que la tarea existe antes de crear
+   */
+  protected async validateCreate(createPromodoroSessionDto: CreatePromodoroSessionDto): Promise<void> {
     const task = await this.taskRepository.findOne({
       where: { task_id: createPromodoroSessionDto.taskId },
     });
@@ -24,18 +35,58 @@ export class PromodoroService {
     if (!task) {
       throw new NotFoundException(`Task with ID ${createPromodoroSessionDto.taskId} not found`);
     }
-
-    // Crear la sesión de Pomodoro
-    const session = this.pomodoroRepository.create({
-      ...createPromodoroSessionDto,
-      task,
-    });
-
-    return await this.pomodoroRepository.save(session);
   }
 
+  /**
+   * Hook: Preparar sesión con la tarea
+   */
+  protected async prepareEntityForCreate(createPromodoroSessionDto: CreatePromodoroSessionDto): Promise<PromodoroSession> {
+    const task = await this.taskRepository.findOne({
+      where: { task_id: createPromodoroSessionDto.taskId },
+    });
+
+    const session = this.repository.create({
+      ...createPromodoroSessionDto,
+      task: task!,
+    });
+
+    return session;
+  }
+
+  /**
+   * Hook: Incluir relación 'task' al buscar
+   */
+  protected buildFindOneOptions(id: string | number): {
+    where: FindOptionsWhere<PromodoroSession>;
+    relations?: string[];
+  } {
+    return {
+      where: { session_id: id as string } as FindOptionsWhere<PromodoroSession>,
+      relations: ['task'],
+    };
+  }
+
+  /**
+   * Hook: Validar end_session > start_session
+   */
+  protected async validateUpdate(
+    session: PromodoroSession,
+    updatePromodoroSessionDto: UpdatePromodoroSessionDto,
+  ): Promise<void> {
+    if (updatePromodoroSessionDto.end_session) {
+      const endDate = new Date(updatePromodoroSessionDto.end_session);
+      const startDate = new Date(session.start_session);
+
+      if (endDate <= startDate) {
+        throw new BadRequestException('End session must be after start session');
+      }
+    }
+  }
+
+  // ==================== MÉTODOS ESPECÍFICOS DE POMODORO ====================
+
   async findAll(userId: string): Promise<PromodoroSession[]> {
-    return await this.pomodoroRepository.find({
+    return await this.repository.find({
       relations: ['task', 'task.subject', 'task.subject.student'],
       where: {
         task: {
@@ -48,19 +99,6 @@ export class PromodoroService {
       },
       order: { start_session: 'DESC' },
     });
-  }
-
-  async findOne(id: string): Promise<PromodoroSession> {
-    const session = await this.pomodoroRepository.findOne({
-      where: { session_id: id },
-      relations: ['task'],
-    });
-
-    if (!session) {
-      throw new NotFoundException(`Pomodoro session with ID ${id} not found`);
-    }
-
-    return session;
   }
 
   async findByTask(taskId: string, userId: string): Promise<PromodoroSession[]> {
@@ -78,34 +116,11 @@ export class PromodoroService {
       throw new NotFoundException(`Task with ID ${taskId} not found`);
     }
 
-    return await this.pomodoroRepository.find({
+    return await this.repository.find({
       where: { task: { task_id: taskId } },
       relations: ['task'],
       order: { start_session: 'DESC' },
     });
-  }
-
-  async update(id: string, updatePromodoroSessionDto: UpdatePromodoroSessionDto): Promise<PromodoroSession> {
-    const session = await this.findOne(id);
-
-    // Validar que end_session sea posterior a start_session
-    if (updatePromodoroSessionDto.end_session) {
-      const endDate = new Date(updatePromodoroSessionDto.end_session);
-      const startDate = new Date(session.start_session);
-
-      if (endDate <= startDate) {
-        throw new BadRequestException('End session must be after start session');
-      }
-    }
-
-    Object.assign(session, updatePromodoroSessionDto);
-
-    return await this.pomodoroRepository.save(session);
-  }
-
-  async remove(id: string): Promise<void> {
-    const session = await this.findOne(id);
-    await this.pomodoroRepository.remove(session);
   }
 
   //Estadisticas por tarea
