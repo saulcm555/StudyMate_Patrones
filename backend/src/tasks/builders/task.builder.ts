@@ -26,10 +26,10 @@ export class TaskBuilder {
     this.taskData = { ...dto } as Partial<Task>;
     
     // Normalizar fechas si existen
-    if ('start_date' in dto && dto.start_date) {
+    if ('start_date' in dto && dto.start_date !== undefined && dto.start_date !== null) {
       this.startDate = this.normalizeDate(dto.start_date);
     }
-    if ('delivery_date' in dto && dto.delivery_date) {
+    if ('delivery_date' in dto && dto.delivery_date !== undefined && dto.delivery_date !== null) {
       this.deliveryDate = this.normalizeDate(dto.delivery_date);
     }
 
@@ -62,10 +62,10 @@ export class TaskBuilder {
     Object.assign(this.taskData, dto);
     
     // Actualizar fechas si vienen en el DTO
-    if ('start_date' in dto && dto.start_date !== undefined) {
+    if (dto.start_date !== undefined && dto.start_date !== null) {
       this.startDate = this.normalizeDate(dto.start_date as Date);
     }
-    if ('delivery_date' in dto && dto.delivery_date !== undefined) {
+    if (dto.delivery_date !== undefined && dto.delivery_date !== null) {
       this.deliveryDate = this.normalizeDate(dto.delivery_date as Date);
     }
 
