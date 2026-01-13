@@ -31,8 +31,6 @@ export class TasksService extends BaseCrudService<Task, CreateTaskDto, UpdateTas
     super(taskRepository, 'Task', 'task_id');
   }
 
-  // ==================== HOOKS DEL TEMPLATE METHOD ====================
-
   /**
    * Hook: Validar que la materia existe antes de crear
    */
