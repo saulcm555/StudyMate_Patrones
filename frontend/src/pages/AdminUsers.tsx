@@ -359,46 +359,59 @@ function UserFormDialog({ open, onOpenChange, user, onSubmit }: UserFormDialogPr
     }
   }, [user]);
 
+  // Función auxiliar: Construye el objeto de actualización con solo los campos cambiados
+  const buildUpdateData = (currentUser: User): UpdateUserDto => {
+    const updateData: UpdateUserDto = {};
+    
+    if (formData.name && formData.name !== currentUser.name) {
+      updateData.name = formData.name;
+    }
+    if (formData.email && formData.email !== currentUser.email) {
+      updateData.email = formData.email;
+    }
+    if (formData.role !== currentUser.role) {
+      updateData.role = formData.role;
+    }
+    if (formData.active !== currentUser.active) {
+      updateData.active = formData.active;
+    }
+    if (formData.password) {
+      updateData.password = formData.password;
+    }
+    
+    return updateData;
+  };
+
+  // Función auxiliar: Valida los datos de creación
+  const validateCreateData = (): string | null => {
+    if (!formData.password || formData.password.length < 6) {
+      return "La contraseña debe tener al menos 6 caracteres";
+    }
+    if (!formData.name || !formData.email) {
+      return "Nombre y email son requeridos";
+    }
+    return null;
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     
     if (user) {
-      // Actualizar: solo enviar campos que han cambiado
-      const updateData: UpdateUserDto = {};
-      
-      if (formData.name && formData.name !== user.name) {
-        updateData.name = formData.name;
-      }
-      if (formData.email && formData.email !== user.email) {
-        updateData.email = formData.email;
-      }
-      if (formData.role !== user.role) {
-        updateData.role = formData.role;
-      }
-      if (formData.active !== user.active) {
-        updateData.active = formData.active;
-      }
-      if (formData.password) {
-        updateData.password = formData.password;
-      }
-      
-      onSubmit(updateData);
-    } else {
-      // Crear: password es requerido
-      if (!formData.password || formData.password.length < 6) {
-        alert("La contraseña debe tener al menos 6 caracteres");
-        return;
-      }
-      if (!formData.name || !formData.email) {
-        alert("Nombre y email son requeridos");
-        return;
-      }
-      onSubmit({
-        name: formData.name,
-        email: formData.email,
-        password: formData.password,
-      });
+      onSubmit(buildUpdateData(user));
+      return;
     }
+    
+    const validationError = validateCreateData();
+    if (validationError) {
+      alert(validationError);
+      return;
+    }
+    
+    onSubmit({
+      name: formData.name,
+      email: formData.email,
+      password: formData.password,
+    });
   };
 
   return (

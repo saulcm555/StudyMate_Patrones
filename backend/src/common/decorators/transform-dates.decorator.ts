@@ -22,6 +22,40 @@
  * }
  * ```
  */
+
+/**
+ * Normaliza una fecha a medianoche (00:00:00.000)
+ */
+function normalizeToMidnight(dateValue: any): Date {
+  const date = new Date(dateValue);
+  date.setHours(0, 0, 0, 0);
+  return date;
+}
+
+/**
+ * Transforma los campos de fecha en un objeto dado
+ */
+function transformDateFieldsInObject(obj: any, dateFields: string[]): void {
+  if (!obj || typeof obj !== 'object') {
+    return;
+  }
+  
+  for (const field of dateFields) {
+    if (field in obj && obj[field]) {
+      obj[field] = normalizeToMidnight(obj[field]);
+    }
+  }
+}
+
+/**
+ * Procesa todos los argumentos buscando campos de fecha para normalizar
+ */
+function processArguments(args: any[], dateFields: string[]): void {
+  for (const arg of args) {
+    transformDateFieldsInObject(arg, dateFields);
+  }
+}
+
 export function TransformDates(dateFields: string[]) {
   return function (
     target: any,
@@ -31,23 +65,11 @@ export function TransformDates(dateFields: string[]) {
     const originalMethod = descriptor.value;
 
     descriptor.value = async function (...args: any[]) {
-      // Buscar objetos que contengan campos de fecha
-      args.forEach(arg => {
-        if (arg && typeof arg === 'object') {
-          dateFields.forEach(field => {
-            if (field in arg && arg[field]) {
-              const date = new Date(arg[field]);
-              // Normalizar a medianoche
-              date.setHours(0, 0, 0, 0);
-              arg[field] = date;
-            }
-          });
-        }
-      });
-
+      processArguments(args, dateFields);
       return originalMethod.apply(this, args);
     };
 
     return descriptor;
   };
 }
+
