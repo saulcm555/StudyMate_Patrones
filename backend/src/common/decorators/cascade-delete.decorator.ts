@@ -27,7 +27,7 @@
 /**
  * Busca el repositorio principal en el contexto del servicio
  */
-function findMainRepository(context: any): any | null {
+export function findMainRepository(context: any): any | null {
   const repositoryName = Object.keys(context).find(
     (key) => key.includes('Repository') || key.includes('repository'),
   );
@@ -37,7 +37,7 @@ function findMainRepository(context: any): any | null {
 /**
  * Carga la entidad con sus relaciones desde el repositorio
  */
-async function loadEntityWithRelations(
+export async function loadEntityWithRelations(
   repository: any,
   id: string,
   relations: string[],
@@ -53,7 +53,7 @@ async function loadEntityWithRelations(
 /**
  * Elimina una relación específica (colección o entidad única)
  */
-async function removeRelation(
+export async function removeRelation(
   context: any,
   relationName: string,
   relatedData: any,
@@ -68,7 +68,7 @@ async function removeRelation(
 /**
  * Procesa y elimina todas las entidades relacionadas
  */
-async function removeRelatedEntities(
+export async function removeRelatedEntities(
   context: any,
   entity: any,
   relations: string[],
@@ -105,7 +105,7 @@ export function CascadeDelete(relations: string[]) {
 /**
  * Lógica principal de eliminación en cascada (extraída para reducir complejidad)
  */
-async function processCascadeDelete(
+export async function processCascadeDelete(
   context: any,
   id: string,
   relations: string[],

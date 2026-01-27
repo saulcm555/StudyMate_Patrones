@@ -26,7 +26,7 @@
 /**
  * Normaliza una fecha a medianoche (00:00:00.000)
  */
-function normalizeToMidnight(dateValue: any): Date {
+export function normalizeToMidnight(dateValue: any): Date {
   const date = new Date(dateValue);
   date.setHours(0, 0, 0, 0);
   return date;
@@ -35,7 +35,7 @@ function normalizeToMidnight(dateValue: any): Date {
 /**
  * Transforma los campos de fecha en un objeto dado
  */
-function transformDateFieldsInObject(obj: any, dateFields: string[]): void {
+export function transformDateFieldsInObject(obj: any, dateFields: string[]): void {
   if (!obj || typeof obj !== 'object') {
     return;
   }
@@ -50,7 +50,7 @@ function transformDateFieldsInObject(obj: any, dateFields: string[]): void {
 /**
  * Procesa todos los argumentos buscando campos de fecha para normalizar
  */
-function processArguments(args: any[], dateFields: string[]): void {
+export function processArguments(args: any[], dateFields: string[]): void {
   for (const arg of args) {
     transformDateFieldsInObject(arg, dateFields);
   }
